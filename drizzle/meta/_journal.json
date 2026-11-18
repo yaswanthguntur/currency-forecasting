@@ -1,0 +1,20 @@
+{
+  "version": "7",
+  "dialect": "mysql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "5",
+      "when": 1788266112509,
+      "tag": "0000_heavy_agent_brand",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "5",
+      "when": 1788266273995,
+      "tag": "0001_quick_ink",
+      "breakpoints": true
+    }
+  ]
+}

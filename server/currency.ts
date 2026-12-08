@@ -29,11 +29,33 @@ function isoDate(date: Date) {
   return date.toISOString().slice(0, 10);
 }
 
-export async function loadHistory(pairValue: string, days = 180) {
+export async function fetchReferenceHistory(pairValue: string, days = 180) {
   const pair = getPair(pairValue);
   const safeDays = Math.min(Math.max(Math.round(days), 30), 730);
   const start = new Date(Date.now() - safeDays * 86_400_000);
   const end = new Date();
+  const response = await fetch(`https://api.frankfurter.app/${isoDate(start)}..${isoDate(end)}?from=${pair.base}&to=${pair.quote}`, {
+    headers: { accept: "application/json" },
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) throw new Error(`Upstream rates unavailable (${response.status})`);
+  const payload = await response.json() as { rates?: Record<string, Record<string, number>> };
+  return Object.entries(payload.rates ?? {})
+    .map(([date, values]) => ({
+      pair: pair.value,
+      baseCurrency: pair.base,
+      quoteCurrency: pair.quote,
+      observedAt: new Date(`${date}T00:00:00.000Z`),
+      closeRate: Number(values[pair.quote]),
+      source: SOURCE,
+    }))
+    .filter(item => Number.isFinite(item.closeRate));
+}
+
+export async function loadHistory(pairValue: string, days = 180) {
+  const pair = getPair(pairValue);
+  const safeDays = Math.min(Math.max(Math.round(days), 30), 730);
+  const start = new Date(Date.now() - safeDays * 86_400_000);
   const db = await getDb();
   let stored: ExchangeRateObservation[] = [];
   if (db) {
@@ -48,22 +70,7 @@ export async function loadHistory(pairValue: string, days = 180) {
   }
 
   try {
-    const response = await fetch(`https://api.frankfurter.app/${isoDate(start)}..${isoDate(end)}?from=${pair.base}&to=${pair.quote}`, {
-      headers: { accept: "application/json" },
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!response.ok) throw new Error(`Upstream rates unavailable (${response.status})`);
-    const payload = await response.json() as { rates?: Record<string, Record<string, number>> };
-    const live = Object.entries(payload.rates ?? {})
-      .map(([date, values]) => ({
-        pair: pair.value,
-        baseCurrency: pair.base,
-        quoteCurrency: pair.quote,
-        observedAt: new Date(`${date}T00:00:00.000Z`),
-        closeRate: Number(values[pair.quote]),
-        source: SOURCE,
-      }))
-      .filter(item => Number.isFinite(item.closeRate));
+    const live = await fetchReferenceHistory(pair.value, safeDays);
 
     if (db && live.length) {
       const existingDates = new Set(stored.map(item => isoDate(item.observedAt)));

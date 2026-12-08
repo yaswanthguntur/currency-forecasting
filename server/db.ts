@@ -80,12 +80,15 @@ export async function getObservations(pair: string, since: Date) {
   }
 }
 
-export async function getLatestForecast(pair: string, horizonDays: number) {
+export async function getLatestForecast(pair: string, horizonDays: number, method?: string) {
   const db = await getDb();
   if (!db) return undefined;
   try {
+    const conditions = method
+      ? and(eq(forecastRuns.pair, pair), eq(forecastRuns.horizonDays, horizonDays), eq(forecastRuns.method, method))
+      : and(eq(forecastRuns.pair, pair), eq(forecastRuns.horizonDays, horizonDays));
     const result = await db.select().from(forecastRuns)
-      .where(and(eq(forecastRuns.pair, pair), eq(forecastRuns.horizonDays, horizonDays)))
+      .where(conditions)
       .orderBy(desc(forecastRuns.generatedAt)).limit(1);
     return result[0];
   } catch (error) {

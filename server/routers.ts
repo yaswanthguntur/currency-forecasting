@@ -3,7 +3,8 @@ import { z } from "zod";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
 import { publicProcedure, router } from "./_core/trpc";
-import { calculateForecast } from "./forecasting";
+import { calculateForecast, type ForecastModel } from "./forecasting";
+import { calculateSequenceForecast, getForecastMethod } from "./sequenceForecasting";
 import { getPair, loadHistory, SUPPORTED_PAIRS } from "./currency";
 import { getForecastRuns, getLatestForecast, saveForecastRun } from "./db";
 import { getPairNewsSentiment } from "./news";
@@ -11,17 +12,30 @@ import { analyzeGoldImpact } from "./gold";
 import { getMacroEvents } from "./events";
 import { analyzeMarketDrivers } from "./drivers";
 import { loadIntraday } from "./intraday";
+import { loadTechnicalIndicators } from "./technicals";
+import { loadMacroIndicators } from "./macroIndicators";
+import { loadYahooDaily } from "./marketData";
 
 const pairInput = z.string().regex(/^[A-Z]{6}$/).default("USDINR");
 const horizonInput = z.number().int().min(7).max(30).default(30);
+const forecastModelInput = z.enum(["trend", "lstm", "gru", "hybrid"]).default("trend");
 
 function serializeStoredRun(run: NonNullable<Awaited<ReturnType<typeof getLatestForecast>>>) {
   return { ...run, predictions: JSON.parse(run.predictionsJson) };
 }
 
-async function generateAndPersistForecast(pair: string, horizon: number) {
-  const history = await loadHistory(pair, Math.max(180, horizon * 4));
-  const result = calculateForecast(history, horizon);
+async function generateAndPersistForecast(pair: string, horizon: number, model: ForecastModel) {
+  const history = await loadHistory(pair, model === "trend" ? Math.max(180, horizon * 4) : 730);
+  const pairDetails = getPair(pair);
+  const result = model === "trend"
+    ? calculateForecast(history, horizon)
+    : await calculateSequenceForecast(
+      pair,
+      history,
+      await loadYahooDaily(`${pairDetails.base}${pairDetails.quote}=X`, "2y"),
+      horizon,
+      model,
+    );
   const latest = history[history.length - 1];
   await saveForecastRun({
     pair,
@@ -66,6 +80,11 @@ export const appRouter = router({
     intraday: publicProcedure
       .input(z.object({ pair: pairInput }))
       .query(({ input }) => loadIntraday(input.pair)),
+    technicals: publicProcedure
+      .input(z.object({ pair: pairInput }))
+      .query(({ input }) => loadTechnicalIndicators(input.pair)),
+    macroIndicators: publicProcedure
+      .query(() => loadMacroIndicators()),
     macroEvents: publicProcedure
       .input(z.object({ pair: pairInput }))
       .query(({ input }) => getMacroEvents(input.pair)),
@@ -83,17 +102,18 @@ export const appRouter = router({
   }),
   forecast: router({
     get: publicProcedure
-      .input(z.object({ pair: pairInput, horizon: horizonInput, refresh: z.boolean().default(false) }))
+      .input(z.object({ pair: pairInput, horizon: horizonInput, model: forecastModelInput, refresh: z.boolean().default(false) }))
       .query(async ({ input }) => {
-        const cached = await getLatestForecast(input.pair, input.horizon);
+        const method = getForecastMethod(input.model);
+        const cached = await getLatestForecast(input.pair, input.horizon, method);
         if (!input.refresh && cached && Date.now() - cached.generatedAt.getTime() < 6 * 60 * 60 * 1000) {
           return { ...serializeStoredRun(cached), cached: true };
         }
-        return generateAndPersistForecast(input.pair, input.horizon);
+        return generateAndPersistForecast(input.pair, input.horizon, input.model);
       }),
     refresh: publicProcedure
-      .input(z.object({ pair: pairInput, horizon: horizonInput }))
-      .mutation(({ input }) => generateAndPersistForecast(input.pair, input.horizon)),
+      .input(z.object({ pair: pairInput, horizon: horizonInput, model: forecastModelInput }))
+      .mutation(({ input }) => generateAndPersistForecast(input.pair, input.horizon, input.model)),
     runs: publicProcedure
       .input(z.object({ pair: pairInput, limit: z.number().int().min(1).max(20).default(8) }))
       .query(async ({ input }) => (await getForecastRuns(input.pair, input.limit)).map(serializeStoredRun)),

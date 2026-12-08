@@ -22,7 +22,7 @@ function caller() {
 }
 
 const storedRun = {
-  id: 7, pair: "USDINR", horizonDays: 30, method: "cached method", lookbackDays: 60,
+  id: 7, pair: "USDINR", horizonDays: 30, method: "60-day ordinary least-squares trend with 95% residual band", lookbackDays: 60,
   generatedAt: new Date(), latestObservationAt: new Date(), currentRate: 83, predictedEndRate: 84,
   direction: "up" as const, confidenceLow: 82, confidenceHigh: 86, rmse: 0.3, mape: 0.4,
   predictionsJson: JSON.stringify([{ date: "2026-08-01T00:00:00.000Z", value: 84, low: 82, high: 86, kind: "forecast" }]),
@@ -41,6 +41,21 @@ describe("forecast cache and persistence", () => {
     const result = await caller().forecast.get({ pair: "USDINR", horizon: 30, refresh: false });
     expect(result.cached).toBe(true);
     expect(result.predictions).toHaveLength(1);
+    expect(getLatestForecastMock).toHaveBeenCalledWith("USDINR", 30, storedRun.method);
+    expect(loadHistoryMock).not.toHaveBeenCalled();
+  });
+
+  it("uses a separate cache key for each selected model", async () => {
+    const gruMethod = "GRU recurrent network with technical indicators; 95% chronological holdout band";
+    getLatestForecastMock.mockImplementation((_pair: string, _horizon: number, method: string) =>
+      Promise.resolve(method === gruMethod ? { ...storedRun, method: gruMethod } : undefined),
+    );
+
+    const result = await caller().forecast.get({ pair: "USDINR", horizon: 30, model: "gru", refresh: false });
+
+    expect(getLatestForecastMock).toHaveBeenCalledWith("USDINR", 30, gruMethod);
+    expect(result.method).toBe(gruMethod);
+    expect(result.cached).toBe(true);
     expect(loadHistoryMock).not.toHaveBeenCalled();
   });
 

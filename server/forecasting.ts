@@ -6,6 +6,8 @@ export type ForecastPoint = {
   kind: "actual" | "forecast";
 };
 
+export type ForecastModel = "trend" | "lstm" | "gru" | "hybrid";
+
 export type ForecastResult = {
   method: string;
   lookbackDays: number;
